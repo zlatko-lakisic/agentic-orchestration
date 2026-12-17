@@ -57,6 +57,19 @@ def _font_name() -> str:
     return (os.getenv("AGENTIC_MEDIA_RENDER_FONT") or "DejaVu Sans Bold").strip() or "DejaVu Sans Bold"
 
 
+def _narration_audio_filter() -> str:
+    """Audio filter for the final mix. AGENTIC_MEDIA_RENDER_LOUDNESS is the target in LUFS
+    (default -16); the value off keeps the narration level as it is."""
+    raw = (os.getenv("AGENTIC_MEDIA_RENDER_LOUDNESS") or "-16").strip().lower()
+    if raw in ("off", "none", "false", "0"):
+        return "apad"
+    try:
+        target = max(-30.0, min(-9.0, float(raw)))
+    except ValueError as exc:
+        raise MediaRenderError(f"invalid AGENTIC_MEDIA_RENDER_LOUDNESS={raw!r}") from exc
+    return f"loudnorm=I={target:g}:TP=-1.5:LRA=11,apad"
+
+
 def _encoder_preference() -> str:
     return (os.getenv("AGENTIC_MEDIA_RENDER_ENCODER") or "").strip().lower()
 
@@ -175,7 +188,9 @@ def parse_timeline(raw: str | dict[str, Any]) -> dict[str, Any]:
                 ) from exc
             if end < start:
                 raise MediaRenderError(f"captions.words[{i}] end must be >= start")
-            words.append({"word": token, "start": start, "end": end})
+            words.append(
+                {"word": token, "start": start, "end": end, "line_end": _truthy(w.get("line_end"))}
+            )
         max_words = int(captions.get("max_words_per_line") or 4)
         if max_words < 1:
             raise MediaRenderError("captions.max_words_per_line must be >= 1")
@@ -184,6 +199,18 @@ def parse_timeline(raw: str | dict[str, Any]) -> dict[str, Any]:
             "max_words_per_line": max_words,
             "highlight_current_word": _truthy(captions.get("highlight_current_word")),
         }
+        for key in ("font_size_px", "margin_h_px", "outline_px"):
+            if captions.get(key) is not None:
+                try:
+                    captions_out[key] = int(captions.get(key))
+                except (TypeError, ValueError) as exc:
+                    raise MediaRenderError(f"captions.{key} must be a whole number") from exc
+        for key in ("margin_v_frac", "max_hold_s"):
+            if captions.get(key) is not None:
+                try:
+                    captions_out[key] = float(captions.get(key))
+                except (TypeError, ValueError) as exc:
+                    raise MediaRenderError(f"captions.{key} must be a number") from exc
 
     end_hold_raw = data.get("end_hold_s", 3.0)
     try:
@@ -371,15 +398,24 @@ def _video_encode_args() -> tuple[list[str], str]:
     return ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p"], "libx264"
 
 
+ZOOMPAN_SUPERSAMPLE = 3  # zoompan moves by whole input pixels; a larger input makes the motion smooth
+
+
 def _zoompan_filter(motion: str, *, seconds: float, fps: int, width: int, height: int) -> str:
     frames = max(1, int(round(seconds * fps)))
-    # Scale to cover then zoompan. Expressions use on/in frame index.
-    base = (
+    cover = (
         f"scale={width}:{height}:force_original_aspect_ratio=increase,"
         f"crop={width}:{height}"
     )
-    if motion == "none":
-        return f"{base},fps={fps}"
+    if motion not in ("zoom_in", "zoom_out", "pan_left", "pan_right"):
+        return f"{cover},fps={fps}"
+    # Scale to cover at three times the output size, then zoompan down to the output size.
+    big_w = width * ZOOMPAN_SUPERSAMPLE
+    big_h = height * ZOOMPAN_SUPERSAMPLE
+    base = (
+        f"scale={big_w}:{big_h}:force_original_aspect_ratio=increase:flags=lanczos,"
+        f"crop={big_w}:{big_h}"
+    )
     if motion == "zoom_in":
         z = f"min(1.2\\,1+0.2*on/{frames})"
         return f"{base},zoompan=z='{z}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={frames}:s={width}x{height}:fps={fps}"
@@ -391,12 +427,10 @@ def _zoompan_filter(motion: str, *, seconds: float, fps: int, width: int, height
             f"{base},zoompan=z='1.1':x='(iw-iw/zoom)*on/{frames}':y='ih/2-(ih/zoom/2)':"
             f"d={frames}:s={width}x{height}:fps={fps}"
         )
-    if motion == "pan_right":
-        return (
-            f"{base},zoompan=z='1.1':x='(iw-iw/zoom)*(1-on/{frames})':y='ih/2-(ih/zoom/2)':"
-            f"d={frames}:s={width}x{height}:fps={fps}"
-        )
-    return f"{base},fps={fps}"
+    return (
+        f"{base},zoompan=z='1.1':x='(iw-iw/zoom)*(1-on/{frames})':y='ih/2-(ih/zoom/2)':"
+        f"d={frames}:s={width}x{height}:fps={fps}"
+    )
 
 
 def _render_segment(
@@ -455,11 +489,20 @@ def build_ass_captions(
     width: int,
     height: int,
 ) -> str:
-    """Build ASS dialogue events; place around 65% of frame height."""
+    """Build ASS dialogue events; place around 65% of frame height.
+
+    Optional keys in ``captions``: font_size_px (default 3.5% of height), margin_h_px
+    (side margins, default 40), margin_v_frac (default 0.35), outline_px (default 3),
+    max_hold_s (how long a caption may stay after its last word, default 0.6).
+    A word with ``"line_end": true`` closes its caption group early.
+    """
     font = _font_name().replace(",", "\\,")
-    # MarginV from bottom: ~35% of height so text sits near 65% from top.
-    margin_v = max(40, int(round(height * 0.35)))
-    fontsize = max(28, int(round(height * 0.035)))
+    # MarginV from bottom: 35% of height by default, so text sits near 65% from top.
+    margin_v = max(40, int(round(height * float(captions.get("margin_v_frac") or 0.35))))
+    margin_h = max(0, int(captions.get("margin_h_px") or 40))
+    fontsize = int(captions.get("font_size_px") or max(28, int(round(height * 0.035))))
+    outline = max(0, int(captions.get("outline_px") or 3))
+    max_hold = max(0.0, float(captions.get("max_hold_s") or 0.6))
     header = (
         "[Script Info]\n"
         "ScriptType: v4.00+\n"
@@ -473,9 +516,9 @@ def build_ass_captions(
         "ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, "
         "Alignment, MarginL, MarginR, MarginV, Encoding\n"
         f"Style: Default,{font},{fontsize},&H00FFFFFF,&H000000FF,&H00000000,"
-        f"&H80000000,-1,0,0,0,100,100,0,0,1,3,0,2,40,40,{margin_v},1\n"
+        f"&H80000000,-1,0,0,0,100,100,0,0,1,{outline},0,2,{margin_h},{margin_h},{margin_v},1\n"
         f"Style: Highlight,{font},{fontsize},&H0000FFFF,&H000000FF,&H00000000,"
-        f"&H80000000,-1,0,0,0,100,100,0,0,1,3,0,2,40,40,{margin_v},1\n"
+        f"&H80000000,-1,0,0,0,100,100,0,0,1,{outline},0,2,{margin_h},{margin_h},{margin_v},1\n"
         "\n"
         "[Events]\n"
         "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
@@ -493,13 +536,23 @@ def build_ass_captions(
         s = sec % 60
         return f"{h}:{m:02d}:{s:05.2f}"
 
-    # Group into lines of max_words spanning the group's time range.
-    i = 0
-    while i < len(words):
-        group = words[i : i + max_words]
-        i += max_words
+    # A group ends at a word marked line_end, or after max_words words.
+    groups: list[list[dict[str, Any]]] = []
+    current: list[dict[str, Any]] = []
+    for w in words:
+        current.append(w)
+        if w.get("line_end") or len(current) >= max_words:
+            groups.append(current)
+            current = []
+    if current:
+        groups.append(current)
+
+    for gi, group in enumerate(groups):
         start = float(group[0]["start"])
-        end = float(group[-1]["end"])
+        last_end = float(group[-1]["end"])
+        next_start = float(groups[gi + 1][0]["start"]) if gi + 1 < len(groups) else last_end + max_hold
+        # The caption stays until the next one starts, but at most max_hold after its last word.
+        group_end = max(last_end, min(next_start, last_end + max_hold))
         if highlight:
             # One event per word with the current word marked.
             for j, w in enumerate(group):
@@ -512,13 +565,16 @@ def build_ass_captions(
                         parts.append(token)
                 text = " ".join(parts)
                 w_start = float(w["start"])
-                w_end = float(w["end"])
+                # No blink between words: each event runs until the next word starts.
+                w_end = float(group[j + 1]["start"]) if j + 1 < len(group) else group_end
+                if w_end <= w_start:
+                    w_end = w_start + 0.04
                 lines.append(
                     f"Dialogue: 0,{_ts(w_start)},{_ts(w_end)},Default,,0,0,0,,{text}"
                 )
         else:
             text = " ".join(str(w["word"]) for w in group)
-            lines.append(f"Dialogue: 0,{_ts(start)},{_ts(end)},Default,,0,0,0,,{text}")
+            lines.append(f"Dialogue: 0,{_ts(start)},{_ts(group_end)},Default,,0,0,0,,{text}")
     return header + "\n".join(lines) + ("\n" if lines else "")
 
 
@@ -634,11 +690,15 @@ def render_timeline_to_mp4(
         [
             *vencode,
             "-af",
-            "apad",
+            _narration_audio_filter(),
+            "-ar",
+            "48000",
+            "-ac",
+            "2",
             "-c:a",
             "aac",
             "-b:a",
-            "128k",
+            "160k",
         ]
     )
     if mux_t is not None:
