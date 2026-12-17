@@ -102,3 +102,55 @@ def test_http_contract(tmp_path):
     finally:
         server.shutdown()
         server.server_close()
+
+
+class _Scripted(FakeModel):
+    """Gives takes with a set pace: seconds of tone per character, one value per call."""
+
+    def __init__(self, paces):
+        super().__init__()
+        self.paces = list(paces)
+
+    def generate(self, text, **kwargs):
+        pace = self.paces[min(len(self.calls), len(self.paces) - 1)]
+        self.calls.append((text, kwargs))
+        tone = 0.3 * np.sin(np.linspace(0, 2000, int(self.sr * pace * len(text)), dtype=np.float32))
+        quiet = np.zeros(int(self.sr * 0.3), dtype=np.float32)
+        return np.concatenate([quiet, tone, quiet])[None, :]
+
+
+def test_default_pace_setting_is_relaxed(monkeypatch):
+    mod = _load()
+    monkeypatch.delenv("CHATTERBOX_CFG_WEIGHT", raising=False)
+    engine = mod.Engine()
+    engine.model = FakeModel()
+    engine.speak("Konjic hides a nuclear bunker.", None)
+    assert engine.model.calls[0][1]["cfg_weight"] == pytest.approx(0.35)
+
+
+def test_fast_take_is_tried_again_and_longest_is_kept(monkeypatch):
+    mod = _load()
+    monkeypatch.setenv("CHATTERBOX_PAUSE_MS", "0")
+    monkeypatch.delenv("CHATTERBOX_MIN_S_PER_CHAR", raising=False)
+    text = "Explore the bunker built between nineteen fifty three and nineteen seventy nine."
+
+    engine = mod.Engine()
+    engine.model = _Scripted([0.035, 0.07])
+    seconds = _wav_info(engine.speak(text, None))[3]
+    assert len(engine.model.calls) == 2
+    assert seconds == pytest.approx(0.07 * len(text) + 0.08, abs=0.05)
+
+    engine = mod.Engine()
+    engine.model = _Scripted([0.035, 0.04, 0.032])
+    seconds = _wav_info(engine.speak(text, None))[3]
+    assert len(engine.model.calls) == 3
+    assert seconds == pytest.approx(0.04 * len(text) + 0.08, abs=0.05)
+
+
+def test_fast_take_check_can_be_turned_off(monkeypatch):
+    mod = _load()
+    monkeypatch.setenv("CHATTERBOX_MIN_S_PER_CHAR", "0")
+    engine = mod.Engine()
+    engine.model = _Scripted([0.035, 0.07])
+    engine.speak("Explore the bunker built between nineteen fifty three and nineteen seventy nine.", None)
+    assert len(engine.model.calls) == 1

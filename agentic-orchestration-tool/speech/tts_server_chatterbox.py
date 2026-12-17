@@ -14,9 +14,12 @@ Environment:
   CHATTERBOX_VOICE_DIR      folder with reference clips named <voice>.wav
   CHATTERBOX_DEFAULT_VOICE  clip name used when the requested voice has no clip (default: default)
   CHATTERBOX_EXAGGERATION   0.25 to 2.0, default 0.5 (higher is livelier)
-  CHATTERBOX_CFG_WEIGHT     0.0 to 1.0, default 0.5 (lower is slower and more relaxed)
+  CHATTERBOX_CFG_WEIGHT     0.0 to 1.0, default 0.35 (lower is slower and more relaxed)
   CHATTERBOX_TEMPERATURE    0.05 to 2.0, default 0.8
   CHATTERBOX_PAUSE_MS       silence added after each sentence, default 300
+  CHATTERBOX_MIN_S_PER_CHAR default 0.045. A take with fewer seconds per character than this
+                            may have dropped a word: it is tried again and the longest take
+                            is kept. 0 turns this off.
   AGENTIC_SPEECH_TOKEN      optional bearer token
 """
 from __future__ import annotations
@@ -119,7 +122,7 @@ class Engine:
         self.load()
         kwargs: dict[str, Any] = {
             "exaggeration": env_float("CHATTERBOX_EXAGGERATION", 0.5, 0.25, 2.0),
-            "cfg_weight": env_float("CHATTERBOX_CFG_WEIGHT", 0.5, 0.0, 1.0),
+            "cfg_weight": env_float("CHATTERBOX_CFG_WEIGHT", 0.35, 0.0, 1.0),
             "temperature": env_float("CHATTERBOX_TEMPERATURE", 0.8, 0.05, 2.0),
         }
         if voice_path is not None:
@@ -144,22 +147,47 @@ class Engine:
             return had
 
     def speak(self, text: str, voice_path: Path | None) -> bytes:
-        """WAV for one sentence: trimmed, checked, with a pause at the end."""
+        """WAV for one sentence: trimmed, checked, with a pause at the end.
+
+        A take that is faster than CHATTERBOX_MIN_S_PER_CHAR may have dropped a word,
+        so it is tried again and the longest usable take is kept.
+        """
         import numpy as np
 
         pause_ms = env_float("CHATTERBOX_PAUSE_MS", 300.0, 0.0, 2000.0)
+        min_s_per_char = env_float("CHATTERBOX_MIN_S_PER_CHAR", 0.045, 0.0, 0.2)
+        chars = len(text)
         with self.lock:
             last = "no attempt"
+            best: tuple[float, Any, int] | None = None  # longest usable take so far
+            takes = 0
             for attempt in range(1, MAX_ATTEMPTS + 1):
+                takes = attempt
                 samples, rate = self.synthesize(text, voice_path)
                 pcm = trim_silence(samples, rate)
                 seconds = pcm.size / float(rate)
-                if plausible(seconds, len(text)):
-                    pause = np.zeros(int(rate * pause_ms / 1000.0), dtype=np.float32)
-                    return to_wav_bytes(np.concatenate([pcm, pause]), rate)
-                last = f"{seconds:.2f}s of audio for {len(text)} characters"
-                print(f"[tts] take {attempt} rejected: {last}", file=sys.stderr)
-        raise RuntimeError(f"no usable take after {MAX_ATTEMPTS} attempts ({last})")
+                if not plausible(seconds, chars):
+                    last = f"{seconds:.2f}s of audio for {chars} characters"
+                    print(f"[tts] take {attempt} rejected: {last}", file=sys.stderr)
+                    continue
+                if best is None or seconds > best[0]:
+                    best = (seconds, pcm, rate)
+                if chars < 12 or seconds >= min_s_per_char * chars:
+                    break
+                print(
+                    f"[tts] take {attempt} is fast: {seconds:.2f}s of audio for {chars} characters",
+                    file=sys.stderr,
+                )
+            if best is None:
+                raise RuntimeError(f"no usable take after {MAX_ATTEMPTS} attempts ({last})")
+            seconds, pcm, rate = best
+            print(
+                f"[tts] audio_s={seconds:.2f} chars={chars} "
+                f"chars_per_s={chars / max(seconds, 0.01):.1f} takes={takes}",
+                file=sys.stderr,
+            )
+            pause = np.zeros(int(rate * pause_ms / 1000.0), dtype=np.float32)
+            return to_wav_bytes(np.concatenate([pcm, pause]), rate)
 
 
 class TtsHandler(BaseHTTPRequestHandler):
