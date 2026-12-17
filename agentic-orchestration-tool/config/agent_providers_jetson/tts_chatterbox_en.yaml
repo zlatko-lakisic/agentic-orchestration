@@ -1,0 +1,27 @@
+id: tts_chatterbox_en
+type: tts
+role: Native-English TTS narrator (Chatterbox)
+goal: Synthesize natural English narration as WAV for AO Quill shorts
+backstory: >-
+  Managed Chatterbox (Resemble AI, MIT) sidecar on the GPU workstation for English
+  narration. The voice is a reference clip chosen on the sidecar. There is no silent
+  fallback to another engine: when the sidecar fails, the caller picks the next
+  narrator. Never uses Qwen3-TTS.
+engine: chatterbox
+allowed_engines: [chatterbox]
+endpoint_env: AGENTIC_SPEECH_CHATTERBOX_URL
+token_env: AGENTIC_SPEECH_TOKEN
+speech_path: /v1/audio/speech
+unload_path: /v1/unload
+defaults:
+  voice: default
+  speed: 1.0
+residency: on_demand
+min_vram_gb: 8
+planner_exclude: true
+planner_hint: >-
+  Generation only. English narrator for AO Quill. Called via direct_agent with text
+  or JSON {text, voice, speed}. Speed is ignored. Do not select for chat.
+harness_profile: generation
+harness:
+  skip_live: true
