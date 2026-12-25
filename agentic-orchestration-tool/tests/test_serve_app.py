@@ -1013,6 +1013,74 @@ def test_ws_direct_agent_forwards_mcp_provider_ids(
     ]
 
 
+def test_direct_agent_rest_forwards_reply_locale(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import orchestration.direct_agent as direct_agent
+
+    captured: dict[str, Any] = {}
+
+    def fake_run(**kwargs):
+        captured.update(kwargs)
+        return "ok"
+
+    monkeypatch.setattr(direct_agent, "run_direct_agent", fake_run)
+    body = client.post(
+        "/api/v1/direct-agent",
+        json={
+            "agentProviderId": "ollama_hermes3",
+            "text": "hello",
+            "replyLocale": "ko",
+        },
+    ).json()
+    assert body["ok"] is True
+    assert captured.get("reply_locale") == "ko"
+
+    captured.clear()
+    body = client.post(
+        "/api/v1/direct-agent",
+        json={
+            "agentProviderId": "ollama_hermes3",
+            "text": "hello",
+            "targetLanguage": "zh-Hans",
+        },
+    ).json()
+    assert body["ok"] is True
+    assert captured.get("reply_locale") == "zh-Hans"
+
+
+def test_ws_direct_agent_forwards_reply_locale(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import orchestration.direct_agent as direct_agent
+
+    captured: dict[str, Any] = {}
+
+    def fake_run(**kwargs):
+        captured.update(kwargs)
+        return "ok"
+
+    monkeypatch.setattr(direct_agent, "run_direct_agent", fake_run)
+    with client.websocket_connect("/ws") as ws:
+        ws.receive_json()
+        ws.send_json(
+            {
+                "type": "direct_agent",
+                "agent_provider_id": "ollama_hermes3",
+                "text": "hello",
+                "replyLocale": "ja",
+                "question_id": "q-locale",
+            }
+        )
+        while True:
+            frame = ws.receive_json()
+            if frame["type"] == "run_end":
+                break
+    assert captured.get("reply_locale") == "ja"
+
+
 def test_direct_agent_rest_forwards_mcp_provider_ids(
     client: TestClient,
     monkeypatch: pytest.MonkeyPatch,
