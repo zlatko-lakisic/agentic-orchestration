@@ -834,6 +834,7 @@ def run_direct_agent(
     json_schema: dict[str, Any] | None = None,
     images: list[Any] | None = None,
     cancel_event: threading.Event | None = None,
+    reply_locale: str | None = None,
 ) -> str:
     """Ask one catalog agent one question and return its answer text.
 
@@ -849,6 +850,10 @@ def run_direct_agent(
 
     Agent entries with ``prompt_mode: raw`` bypass CrewAI and tools. Ollama receives
     caller context and text as its sole user message, without generated instructions.
+
+    ``reply_locale`` (REST/WS ``replyLocale`` / ``targetLanguage``) selects the
+    unexpected-CJK guard. When omitted, a translator-style goal such as
+    ``to Korean (ko) translator`` is enough; otherwise ``AGENTIC_REPLY_LOCALE``.
     """
     text = str(goal or "").strip()
     if not text:
@@ -1037,6 +1042,7 @@ def run_direct_agent(
     )
     from orchestration.output_artifacts import workflow_result_to_extractable_text
     from orchestration.crewai_template import crew_kickoff
+    from orchestration.language_policy import resolve_reply_locale
     from orchestration.runner import build_workflow, crew_kickoff_context
     from orchestration.text_normalize import sanitize_user_facing_prose
 
@@ -1091,7 +1097,12 @@ def run_direct_agent(
     except Exception:  # noqa: BLE001
         pass
     raw_text = workflow_result_to_extractable_text(result)
-    answer = sanitize_user_facing_prose(raw_text)
+    locale = resolve_reply_locale(
+        explicit=reply_locale,
+        goal=text,
+        context=context,
+    )
+    answer = sanitize_user_facing_prose(raw_text, locale=locale)
     progress(
         f"sanitize prose raw_len={len(raw_text or '')} answer_len={len(answer or '')}"
     )

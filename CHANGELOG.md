@@ -9,6 +9,7 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html) (`
 
 ### Fixed
 
+- **CJK strip is target-aware (#215 related)** - `strip_unexpected_cjk` no longer replaces Korean or Chinese translations with `LANGUAGE_LEAK_FALLBACK`. Direct-agent calls pass `replyLocale` / `targetLanguage`; translator prompts such as `to Korean (ko)` are inferred when that field is omitted. English and other Latin targets still strip Qwen CJK drift.
 - **Admin behind Traefik/Warpgate + k3s NodePort** — document that `AGENTIC_WEB_TRUSTED_PROXIES` must include the kube CNI gateway peer (`10.42.0.1`) the coordinator pod actually sees, not only the Traefik SNAT IP.
 
 ## [2.29.0] - 2026-11-25

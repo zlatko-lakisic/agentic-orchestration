@@ -252,10 +252,13 @@ def _strip_leading_instruction_paragraphs(text: str) -> str:
     return "\n\n".join(parts).strip()
 
 
-def sanitize_user_facing_prose(text: str) -> str:
+def sanitize_user_facing_prose(text: str, locale: str | None = None) -> str:
     """
     Normalize chat answers: unwrap LaTeX ``\\boxed{}``, drop instruction-echo preambles,
     and strip echoed delivery-format markers small local models repeat.
+
+    ``locale`` is the per-call reply target (``ko``, ``zh-Hans``, ...). When omitted,
+    unexpected-CJK stripping uses ``AGENTIC_REPLY_LOCALE`` (default English).
     """
     t = str(text or "").strip()
     if not t:
@@ -298,4 +301,4 @@ def sanitize_user_facing_prose(text: str) -> str:
     from orchestration.media_grounding import strip_skill_echo_tokens
 
     t = strip_skill_echo_tokens(t)
-    return strip_unexpected_cjk(t)
+    return strip_unexpected_cjk(t, locale=locale)
