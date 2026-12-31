@@ -418,6 +418,65 @@ def test_run_direct_agent_kicks_off_once_and_returns_text(
 
 
 @requires_crewai
+def test_run_direct_agent_keeps_hangul_when_target_is_korean(
+    tmp_path: Path,
+    catalog: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("AGENTIC_AGENT_PROVIDERS_CATALOG", str(catalog))
+    monkeypatch.setenv("AGENTIC_KB", "0")
+    monkeypatch.delenv("AGENTIC_REPLY_LOCALE", raising=False)
+
+    hangul = "보스니아 요리는 터키 요리와 비슷합니다."
+    kickoff = MagicMock(return_value=hangul)
+    built = MagicMock(crew=MagicMock(kickoff=kickoff), kickoff_callback_state=None)
+    monkeypatch.setattr("orchestration.runner.build_workflow", lambda *a, **kw: built)
+
+    goal = (
+        "You are a professional English (en) to Korean (ko) translator. "
+        "Please translate the following English text into Korean (ko):"
+    )
+    assert run_direct_agent(
+        tool_root=tmp_path,
+        agent_provider_id="fake_local",
+        goal=goal,
+        persist=False,
+    ) == hangul
+    assert run_direct_agent(
+        tool_root=tmp_path,
+        agent_provider_id="fake_local",
+        goal="What changed?",
+        persist=False,
+        reply_locale="ko",
+    ) == hangul
+
+
+@requires_crewai
+def test_run_direct_agent_strips_cjk_for_english_target(
+    tmp_path: Path,
+    catalog: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from orchestration.language_policy import LANGUAGE_LEAK_FALLBACK
+
+    monkeypatch.setenv("AGENTIC_AGENT_PROVIDERS_CATALOG", str(catalog))
+    monkeypatch.setenv("AGENTIC_KB", "0")
+    monkeypatch.delenv("AGENTIC_REPLY_LOCALE", raising=False)
+
+    hangul = "보스니아 요리는 터키 요리와 비슷합니다."
+    kickoff = MagicMock(return_value=hangul)
+    built = MagicMock(crew=MagicMock(kickoff=kickoff), kickoff_callback_state=None)
+    monkeypatch.setattr("orchestration.runner.build_workflow", lambda *a, **kw: built)
+
+    assert run_direct_agent(
+        tool_root=tmp_path,
+        agent_provider_id="fake_local",
+        goal="What changed?",
+        persist=False,
+    ) == LANGUAGE_LEAK_FALLBACK
+
+
+@requires_crewai
 def test_run_direct_agent_emits_progress_phases(
     tmp_path: Path,
     catalog: Path,

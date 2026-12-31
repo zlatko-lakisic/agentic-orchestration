@@ -44,6 +44,11 @@ behavior; non-empty runs a single vision completion instead of the planner / cre
 (see ``orchestration.reach_multimodal``) and fails with ``vision_unavailable`` rather
 than answering a camera prompt from a text-only model.
 
+``direct_agent`` also accepts optional ``replyLocale`` / ``targetLanguage`` (BCP-47,
+e.g. ``ko``, ``zh-Hans``). When set, unexpected-CJK stripping uses that target;
+translator-style prompts still infer ``ko`` / ``zh-Hans`` / ``zh-Hant`` / ``ja``
+when the field is omitted.
+
 Optional session overlays (``AGENTIC_SERVE_SESSION_OVERLAY=1``) and MCP tunnels
 (``AGENTIC_SERVE_MCP_TUNNEL=1``) are advertised on ``hello`` when enabled.
 Optional speech sidecars (``AGENTIC_SPEECH_ENABLED=1``) add a ``speech`` object
@@ -282,6 +287,20 @@ def _mcp_provider_ids(message: dict[str, Any]) -> list[str] | None:
     if not isinstance(raw, list):
         raise ValueError("mcpProviderIds must be a list of strings")
     return [str(x).strip() for x in raw if str(x).strip()]
+
+
+def _reply_locale(message: dict[str, Any]) -> str | None:
+    """Optional per-call target for unexpected-CJK stripping."""
+    for key in (
+        "reply_locale",
+        "replyLocale",
+        "target_language",
+        "targetLanguage",
+    ):
+        raw = message.get(key)
+        if isinstance(raw, str) and raw.strip():
+            return raw.strip()
+    return None
 
 
 class WsConnection:
@@ -2414,6 +2433,7 @@ class WsConnection:
                     response_format=response_format if isinstance(response_format, dict) else None,
                     json_schema=json_schema if isinstance(json_schema, dict) else None,
                     cancel_event=cancel_event,
+                    reply_locale=_reply_locale(message),
                 )
 
             try:

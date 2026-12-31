@@ -83,6 +83,8 @@ class DirectAgentRequest(BaseModel):
     )
     json_schema: dict[str, Any] | None = Field(default=None, alias="jsonSchema")
     images: list[dict[str, Any]] | None = None
+    reply_locale: str | None = Field(default=None, alias="replyLocale")
+    target_language: str | None = Field(default=None, alias="targetLanguage")
 
     model_config = {"populate_by_name": True}
 
@@ -830,6 +832,9 @@ def create_app(*, tool_root_path: Path | None = None) -> FastAPI:
                             response_format=response_format,
                             json_schema=payload.json_schema,
                             images=parsed_images,
+                            reply_locale=(
+                                payload.reply_locale or payload.target_language
+                            ),
                         )
                     )
 
