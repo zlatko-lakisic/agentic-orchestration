@@ -7,9 +7,18 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html) (`
 
 ## [Unreleased]
 
+## [2.29.1] - 2026-12-31
+
+### Added
+
+- **Chatterbox TTS (#213)** — ship `tts_server_chatterbox.py` and the `tts_chatterbox_en` catalog provider (`AGENTIC_SPEECH_CHATTERBOX_URL`). English Quill narration uses the GPU sidecar; there is no silent fallback to another engine.
+- **Chatterbox name sheet (#214)** — `speech/name_sheet.py` writes one WAV per lexicon place name (respelling and as-written) so pronunciation can be checked by ear.
+
 ### Fixed
 
-- **CJK strip is target-aware (#215 related)** - `strip_unexpected_cjk` no longer replaces Korean or Chinese translations with `LANGUAGE_LEAK_FALLBACK`. Direct-agent calls pass `replyLocale` / `targetLanguage`; translator prompts such as `to Korean (ko)` are inferred when that field is omitted. English and other Latin targets still strip Qwen CJK drift.
+- **CJK strip is target-aware (#215 related)** — `strip_unexpected_cjk` no longer replaces Korean or Chinese translations with `LANGUAGE_LEAK_FALLBACK`. Direct-agent calls pass `replyLocale` / `targetLanguage`; translator prompts such as `to Korean (ko)` are inferred when that field is omitted. English and other Latin targets still strip Qwen CJK drift.
+- **Shorts motion, captions, and loudness (#212)** — `media_render_short` zoompan, caption, and audio loudness fixes from the Ada Quill pass; Kokoro voice names map onto speaker ids.
+- **Chatterbox pace (#214)** — default `CHATTERBOX_CFG_WEIGHT` is `0.35`; takes faster than `CHATTERBOX_MIN_S_PER_CHAR` are retried and the longest usable take is kept.
 - **Admin behind Traefik/Warpgate + k3s NodePort** — document that `AGENTIC_WEB_TRUSTED_PROXIES` must include the kube CNI gateway peer (`10.42.0.1`) the coordinator pod actually sees, not only the Traefik SNAT IP.
 
 ## [2.29.0] - 2026-11-25
